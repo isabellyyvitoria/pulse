@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert';
 
 const require = createRequire(import.meta.url);
-const { validarUrl, classificar, estatisticas, formatarMs, gerarCsv, podarHistorico, derivarIncidentes, falhasConsecutivas, compararPeriodos, diagnosticoDisponibilidade, formatarDuracao, gravidadeDe, semDuplicados } =
+const { validarUrl, classificar, estatisticas, formatarMs, gerarCsv, podarHistorico, derivarIncidentes, falhasConsecutivas, compararPeriodos, diagnosticoDisponibilidade, formatarDuracao, gravidadeDe, semDuplicados, URL_STATUS_TIABC, grupoStatus } =
   require('../script.js');
 
 let total = 0;
@@ -95,11 +95,12 @@ verifica('incidente registra início, duração e recuperação', () => {
     {quando:0,estado:'online',ok:true,ms:100,rotulo:'Online'},
     {quando:60000,estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'},
     {quando:120000,estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'},
+    {quando:150000,estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'},
     {quando:180000,estado:'online',ok:true,ms:120,rotulo:'Online'}]}, 180000);
-  assert.equal(inc.length,1); assert.equal(inc[0].duracaoMs,120000); assert.equal(inc[0].recuperado,true); assert.equal(inc[0].gravidade,'critica');
+  assert.equal(inc.length,1); assert.equal(inc[0].duracaoMs,120000); assert.equal(inc[0].verificacoes,3); assert.equal(inc[0].recuperado,true); assert.equal(inc[0].gravidade,'critica');
 });
 verifica('incidente em andamento e lentidão', () => {
-  const inc = derivarIncidentes([{id:'a',nome:'Site'}], {a:[{quando:0,estado:'lento',ok:true,ms:3000,rotulo:'Lento'}]}, 90000);
+  const inc = derivarIncidentes([{id:'a',nome:'Site'}], {a:[{quando:0,estado:'lento',ok:true,ms:3000,rotulo:'Lento'},{quando:30000,estado:'lento',ok:true,ms:3200,rotulo:'Lento'},{quando:60000,estado:'lento',ok:true,ms:3100,rotulo:'Lento'}]}, 90000);
   assert.equal(inc[0].recuperado,false); assert.equal(inc[0].duracaoMs,90000); assert.equal(inc[0].gravidade,'media');
 });
 verifica('falhas consecutivas e gravidade', () => {
@@ -111,7 +112,7 @@ verifica('comparação de períodos', () => {
   const c=compararPeriodos(lista,10); assert.equal(c.variacaoMediaMs,-500); assert.equal(c.variacaoDisponibilidade,0);
 });
 verifica('diagnóstico sugere próxima ação sem inventar causa', () => {
-  const d=diagnosticoDisponibilidade({limiteMs:2000},[{estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'}]);
+  const d=diagnosticoDisponibilidade({limiteMs:2000},Array(3).fill({estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'}));
   assert.match(d.proximaAcao,/Verificar conectividade/); assert.match(d.analise.join(' '),/não confirma a causa/);
 });
 verifica('duração legível', () => { assert.equal(formatarDuracao(90000),'2 min'); });
@@ -129,5 +130,21 @@ verifica('duração legível', () => { assert.equal(formatarDuracao(90000),'2 mi
   ]);
   verifica('duplicado por URL removido', () => assert.equal(lista.length, 2));
 
-console.log(`\n${total} verificações aprovadas.`);
 
+
+verifica('falha isolada e 2 seguidas não viram incidente', () => {
+  const m=[{id:'a',nome:'Site'}];
+  assert.equal(derivarIncidentes(m,{a:[{quando:0,estado:'fora',ok:false,rotulo:'Sem resposta'}]}).length,0);
+  assert.equal(derivarIncidentes(m,{a:[0,1].map(i=>({quando:i,estado:'fora',ok:false,rotulo:'Sem resposta'}))}).length,0);
+  assert.equal(grupoStatus({ok:false,estado:'fora'},[{ok:false}]),'degradado');
+});
+verifica('bloqueado/inconclusivo nunca vira incidente e quebra confirmação', () => {
+  const m=[{id:'a',nome:'Site'}];
+  const seq=[{ok:false},{ok:false},{ok:null,estado:'bloqueado'},{ok:false},{ok:false}].map((v,i)=>({quando:i,estado:v.estado||'fora',rotulo:'x',...v}));
+  assert.equal(derivarIncidentes(m,{a:seq}).length,0);
+  assert.equal(derivarIncidentes(m,{a:[{quando:0,estado:'bloqueado',ok:null,rotulo:'Bloqueado'}]}).length,0);
+});
+verifica('monitor padrão TIABC usa endpoint de status', () => {
+  assert.equal(URL_STATUS_TIABC,'https://tiabcvagas.com.br/api/status');
+});
+console.log(`\n${total} verificações aprovadas.`);

@@ -8,6 +8,8 @@ var LIMITE_HISTORICO_POR_MONITOR = 300;
 var LIMITE_ALERTAS = 100;
 var TIMEOUT_MS = 10000;
 var CHAVE_STORAGE = 'pulse-monitor-v1';
+var FALHAS_PARA_INCIDENTE = 3; // queda só vira incidente/alerta após 3 falhas confirmadas seguidas
+var URL_STATUS_TIABC = 'https://tiabcvagas.com.br/api/status';
 
 // ---------- lógica pura (testável fora do navegador) ----------
 
@@ -116,20 +118,40 @@ function falhasConsecutivas(verificacoes) {
   }
   return total;
 }
-// Incidente = sequência contínua de lentidão/indisponibilidade no histórico local.
+// Incidente de queda = 3+ falhas confirmadas consecutivas (ok === false).
+// Falha isolada não vira incidente. Bloqueado/inconclusivo (ok === null)
+// nunca vira incidente, não conta como falha e não confirma recuperação:
+// ele só interrompe a sequência de confirmação. Lentidão (respondeu, mas
+// devagar) é degradação, não queda, e também exige repetição para virar
+// incidente, evitando alarme falso por um pico único.
 function derivarIncidentes(monitores, historico, agora) {
   var incidentes = [];
   monitores.forEach(function (monitor) {
-    var lista = historico[monitor.id] || [], atual = null;
+    var lista = historico[monitor.id] || [], atual = null, candidato = null;
+    function fechar(quando) {
+      if (atual) { atual.fim = quando; atual.recuperado = true; incidentes.push(atual); atual = null; }
+      candidato = null;
+    }
     lista.forEach(function (v) {
-      if (ehProblema(v)) {
-        if (!atual) atual = { monitorId: monitor.id, monitor: monitor.nome, inicio: v.quando, fim: null, verificacoes: 0, gravidade: gravidadeDe(v), rotulo: v.rotulo, recuperado: false };
-        atual.verificacoes++;
+      if (v.ok === null) { candidato = null; return; } // inconclusivo: nem falha, nem recuperação
+      var tipo = v.ok === false ? 'queda' : (v.estado === 'lento' ? 'lentidao' : null);
+      if (!tipo) { fechar(v.quando); return; }
+      if (atual && atual.tipo === tipo) {
+        atual.verificacoes++; atual.rotulo = v.rotulo;
         if (gravidadeDe(v) === 'critica') atual.gravidade = 'critica';
-        else if (gravidadeDe(v) === 'alta' && atual.gravidade !== 'critica') atual.gravidade = 'alta';
-        atual.rotulo = v.rotulo;
-      } else if (atual) {
-        atual.fim = v.quando; atual.recuperado = true; incidentes.push(atual); atual = null;
+        return;
+      }
+      if (atual) fechar(v.quando);
+      if (!candidato || candidato.tipo !== tipo) {
+        candidato = { tipo: tipo, inicio: v.quando, verificacoes: 0, gravidade: gravidadeDe(v), rotulo: v.rotulo };
+      }
+      candidato.verificacoes++; candidato.rotulo = v.rotulo;
+      if (gravidadeDe(v) === 'critica') candidato.gravidade = 'critica';
+      if (candidato.verificacoes >= FALHAS_PARA_INCIDENTE) {
+        atual = { monitorId: monitor.id, monitor: monitor.nome, tipo: tipo, inicio: candidato.inicio,
+          fim: null, verificacoes: candidato.verificacoes, gravidade: candidato.gravidade,
+          rotulo: candidato.rotulo, recuperado: false };
+        candidato = null;
       }
     });
     if (atual) incidentes.push(atual);
@@ -153,7 +175,8 @@ function diagnosticoDisponibilidade(monitor, verificacoes) {
   if (ultima.ok && ultima.estado !== 'lento') return { titulo: 'Operacional', analise: ['O endereço respondeu na última verificação.', 'Disponibilidade calculada apenas com o histórico deste navegador.'], proximaAcao: 'Manter o monitoramento e observar tendências de latência.' };
   if (ultima.estado === 'bloqueado') return { titulo: 'Verificação bloqueada pelo site', analise: ['O domínio responde no DNS, mas o site não permite a leitura pelo navegador (CORS/CORP).', 'Isso não confirma queda nem funcionamento da página.'], proximaAcao: 'Abrir o endereço manualmente para confirmar; para monitorar de verdade, o site precisa permitir a verificação ou usar um verificador externo.' };
   if (ultima.estado === 'lento') return { titulo: 'Degradado por lentidão', analise: ['Respondeu em ' + formatarMs(ultima.ms) + ', acima do limite de ' + formatarMs(monitor.limiteMs) + '.', 'Pode ser rede local, distância, carga do serviço ou resposta pesada.'], proximaAcao: 'Repetir a verificação, comparar com outro monitor e investigar latência antes de declarar queda.' };
-  return { titulo: 'Indisponível ou com erro', analise: [ultima.rotulo + '.', falhas + ' falha(s) consecutiva(s) no histórico local.', 'O navegador não confirma a causa interna do serviço.'], proximaAcao: 'Verificar conectividade, endereço monitorado, DNS/HTTPS e disponibilidade do serviço em outra rede.' };
+  if (falhas < FALHAS_PARA_INCIDENTE) return { titulo: 'Falha isolada — aguardando confirmação', analise: [ultima.rotulo + '.', falhas + ' de ' + FALHAS_PARA_INCIDENTE + ' falhas consecutivas necessárias para confirmar queda.', 'Uma falha sozinha pode ser rede local ou instabilidade passageira: ainda não é incidente.'], proximaAcao: 'Aguardar as próximas verificações; só vira alerta/incidente se falhar ' + FALHAS_PARA_INCIDENTE + ' vezes seguidas.' };
+  return { titulo: 'Indisponível ou com erro (queda confirmada)', analise: [ultima.rotulo + '.', falhas + ' falha(s) consecutiva(s) no histórico local.', 'O navegador não confirma a causa interna do serviço.'], proximaAcao: 'Verificar conectividade, endereço monitorado, DNS/HTTPS e disponibilidade do serviço em outra rede.' };
 }
 function formatarDuracao(ms) {
   if (ms < 60000) return Math.max(1, Math.round(ms/1000)) + ' s';
@@ -180,7 +203,7 @@ function novoId() {
 
 function monitoresPadrao() {
   return [
-    { id: novoId(), nome: 'TIABC Vagas', categoria: 'Site', url: 'https://tiabcvagas.com.br/', intervaloSeg: 300, limiteMs: 2000, ativo: true },
+    { id: novoId(), nome: 'TIABC Vagas', categoria: 'Site', url: URL_STATUS_TIABC, intervaloSeg: 300, limiteMs: 2000, ativo: true },
     { id: novoId(), nome: 'GitHub', categoria: 'Serviço', url: 'https://github.com/', intervaloSeg: 300, limiteMs: 2000, ativo: true },
     { id: novoId(), nome: 'Example', categoria: 'Site', url: 'https://example.com/', intervaloSeg: 0, limiteMs: 2000, ativo: true }
   ];
@@ -218,9 +241,15 @@ function carregar() {
     var bruto = localStorage.getItem(CHAVE_STORAGE);
     if (!bruto) { estado.monitores = monitoresPadrao(); return; }
     var dados = JSON.parse(bruto);
-    estado.monitores = semDuplicados((Array.isArray(dados.monitores) ? dados.monitores : []).map(function(m){ m.categoria = m.categoria || 'Site'; return m; }));
+    estado.monitores = semDuplicados((Array.isArray(dados.monitores) ? dados.monitores : []).map(function(m){
+      m.categoria = m.categoria || 'Site';
+      // Migração: o TIABC Vagas passa a ser conferido pelo endpoint público
+      // de status (a página bloqueia leitura externa e gerava falso alarme).
+      if (/^https?:\/\/(www\.)?tiabcvagas\.com\.br\/?$/i.test(m.url || '')) m.url = URL_STATUS_TIABC;
+      return m;
+    }));
     estado.historico = dados.historico || {};
-    estado.alertas = Array.isArray(dados.alertas) ? dados.alertas : [];
+    estado.alertas = (Array.isArray(dados.alertas) ? dados.alertas : []).filter(function(a){ return !/bloqueada pelo site/i.test(a.texto || ''); });
     estado.temaEscuro = !!dados.temaEscuro;
   } catch (e) {
     estado.monitores = monitoresPadrao();
@@ -313,14 +342,17 @@ function verificarMonitor(monitor) {
     estado.historico[monitor.id].push(registro);
     estado.historico[monitor.id] = podarHistorico(estado.historico[monitor.id], LIMITE_HISTORICO_POR_MONITOR);
 
-    // Alerta só quando muda de situação, para não repetir a cada ciclo.
+    // Sem alarme falso: queda só alerta após 3 falhas confirmadas seguidas.
+    // Falha isolada e bloqueado/inconclusivo nunca geram alerta nem incidente.
     var falhas = falhasConsecutivas(estado.historico[monitor.id]);
-    if (registro.ok === false && falhas === 3) registrarAlerta(monitor, '3 falhas consecutivas: ' + registro.rotulo, 'critica');
-    else if (!anterior || anterior.estado !== registro.estado) {
-      if (registro.ok === false) registrarAlerta(monitor, registro.rotulo + ' em ' + monitor.url, gravidadeDe(registro));
-      else if (registro.estado === 'bloqueado') registrarAlerta(monitor, 'Verificação bloqueada pelo site (CORS/CORP): não confirma queda.', 'media');
-      else if (registro.estado === 'lento') registrarAlerta(monitor, 'Respondendo lento: ' + formatarMs(registro.ms), 'media');
-      else if (anterior && ehProblema(anterior)) registrarAlerta(monitor, 'Recuperado: voltou a responder (' + formatarMs(registro.ms) + ').', 'info');
+    var historicoAntes = (estado.historico[monitor.id] || []).slice(0, -1);
+    var falhasAntes = falhasConsecutivas(historicoAntes);
+    if (registro.ok === false && falhas === FALHAS_PARA_INCIDENTE) {
+      registrarAlerta(monitor, 'Queda confirmada: ' + FALHAS_PARA_INCIDENTE + ' falhas consecutivas (' + registro.rotulo + ') em ' + monitor.url, 'critica');
+    } else if (registro.ok && registro.estado === 'lento' && (!anterior || anterior.estado !== 'lento')) {
+      registrarAlerta(monitor, 'Respondendo lento: ' + formatarMs(registro.ms), 'media');
+    } else if (registro.ok && registro.estado !== 'lento' && falhasAntes >= FALHAS_PARA_INCIDENTE) {
+      registrarAlerta(monitor, 'Recuperado: voltou a responder (' + formatarMs(registro.ms) + ').', 'info');
     }
     verificando[monitor.id] = false;
     salvar();
@@ -378,10 +410,16 @@ function desenharSparkline(canvas, verificacoes) {
 }
 
 
-function grupoStatus(ultima) {
+function rotuloAtual(monitorId, ultima) {
+  if (!ultima) return 'Aguardando';
+  if (ultima.ok === false && falhasConsecutivas(estado.historico[monitorId] || [ultima]) < FALHAS_PARA_INCIDENTE)
+    return 'Falha isolada — aguardando confirmação';
+  return ultima.rotulo;
+}
+function grupoStatus(ultima, verificacoes) {
   if (!ultima) return 'aguardando';
   if (ultima.ok === null) return 'degradado';
-  if (!ultima.ok) return 'fora';
+  if (!ultima.ok) return falhasConsecutivas(verificacoes || [ultima]) >= FALHAS_PARA_INCIDENTE ? 'fora' : 'degradado';
   if (ultima.estado === 'lento') return 'degradado';
   return 'online';
 }
@@ -391,12 +429,12 @@ function monitoresFiltrados() {
   var lista = estado.monitores.filter(function(m){
     var ultima = ultimaVerificacao(m.id);
     return (!busca || (m.nome+' '+m.url).toLowerCase().includes(busca)) &&
-      (!status || grupoStatus(ultima) === status) && (!categoria || (m.categoria||'Site') === categoria);
+      (!status || grupoStatus(ultima, estado.historico[m.id]) === status) && (!categoria || (m.categoria||'Site') === categoria);
   });
   lista.sort(function(a,b){
     var ua=ultimaVerificacao(a.id), ub=ultimaVerificacao(b.id);
     var sa=estatisticas(estado.historico[a.id]||[]), sb=estatisticas(estado.historico[b.id]||[]);
-    if (ordem==='status') return grupoStatus(ua).localeCompare(grupoStatus(ub));
+    if (ordem==='status') return grupoStatus(ua, estado.historico[a.id]).localeCompare(grupoStatus(ub, estado.historico[b.id]));
     if (ordem==='uptime') return (sa.disponibilidade??101)-(sb.disponibilidade??101);
     if (ordem==='latencia') return (ub&&ub.ms||0)-(ua&&ua.ms||0);
     return a.nome.localeCompare(b.nome);
@@ -415,7 +453,7 @@ function renderizarMonitores() {
     var stats = estatisticas(estado.historico[monitor.id] || []);
     var estadoAtual = verificando[monitor.id] ? 'verificando' : (ultima ? ultima.estado : 'aguardando');
     var rotulo = verificando[monitor.id] ? 'Verificando…'
-      : (!monitor.ativo ? 'Pausado' : (ultima ? ultima.rotulo : 'Ainda não verificado'));
+      : (!monitor.ativo ? 'Pausado' : (ultima ? rotuloAtual(monitor.id, ultima) : 'Ainda não verificado'));
 
     var cartao = document.createElement('article');
     cartao.className = 'monitor' + (estado.selecionadoId === monitor.id ? ' selecionado' : '');
@@ -478,7 +516,7 @@ function renderizarResumo() {
   var online = 0, problema = 0, todas = [];
   estado.monitores.forEach(function (monitor) {
     var ultima = ultimaVerificacao(monitor.id);
-    if (ultima) { if (ultima.ok && ultima.estado !== 'lento') online++; else problema++; }
+    if (ultima) { if (grupoStatus(ultima, estado.historico[monitor.id]) === 'online') online++; else problema++; }
     todas = todas.concat(estado.historico[monitor.id] || []);
   });
   var stats = estatisticas(todas);
@@ -498,9 +536,9 @@ function renderizarStatus() {
   var lista = el('lista-status'); lista.innerHTML = '';
   var contagem = { online:0, degradado:0, fora:0, aguardando:0 };
   estado.monitores.forEach(function(m){
-    var ultima = ultimaVerificacao(m.id), grupo = grupoStatus(ultima); contagem[grupo]++;
+    var ultima = ultimaVerificacao(m.id), grupo = grupoStatus(ultima, estado.historico[m.id]); contagem[grupo]++;
     var item = document.createElement('div'); item.className='status-item '+grupo;
-    item.innerHTML='<span class="ponto '+(ultima?ultima.estado:'aguardando')+'"></span><strong>'+escaparHtml(m.nome)+'</strong><span>'+escaparHtml(m.categoria||'Site')+'</span><span>'+(ultima?escaparHtml(ultima.rotulo)+' · '+formatarMs(ultima.ms):'Aguardando')+'</span>';
+    item.innerHTML='<span class="ponto '+(ultima?ultima.estado:'aguardando')+'"></span><strong>'+escaparHtml(m.nome)+'</strong><span>'+escaparHtml(m.categoria||'Site')+'</span><span>'+(ultima?escaparHtml(rotuloAtual(m.id, ultima))+' · '+formatarMs(ultima.ms):'Aguardando')+'</span>';
     lista.appendChild(item);
   });
   el('status-resumo').textContent = contagem.online+' operacional(is), '+contagem.degradado+' degradado(s)/bloqueado(s), '+contagem.fora+' indisponível(is), '+contagem.aguardando+' aguardando.';
@@ -673,7 +711,7 @@ function importarJson(arquivo) {
       };
     }));
     estado.historico = dados.historico || {};
-    estado.alertas = Array.isArray(dados.alertas) ? dados.alertas : [];
+    estado.alertas = (Array.isArray(dados.alertas) ? dados.alertas : []).filter(function(a){ return !/bloqueada pelo site/i.test(a.texto || ''); });
     estado.selecionadoId = estado.monitores.length ? estado.monitores[0].id : null;
     salvar(); agendarTodos(); renderizarTudo();
   });
@@ -775,6 +813,6 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     validarUrl: validarUrl, classificar: classificar, estatisticas: estatisticas,
     formatarMs: formatarMs, gerarCsv: gerarCsv, podarHistorico: podarHistorico,
-    escaparCsv: escaparCsv, derivarIncidentes: derivarIncidentes, falhasConsecutivas: falhasConsecutivas, compararPeriodos: compararPeriodos, diagnosticoDisponibilidade: diagnosticoDisponibilidade, formatarDuracao: formatarDuracao, gravidadeDe: gravidadeDe, chaveUrl: chaveUrl, semDuplicados: semDuplicados
+    escaparCsv: escaparCsv, derivarIncidentes: derivarIncidentes, falhasConsecutivas: falhasConsecutivas, compararPeriodos: compararPeriodos, diagnosticoDisponibilidade: diagnosticoDisponibilidade, formatarDuracao: formatarDuracao, gravidadeDe: gravidadeDe, chaveUrl: chaveUrl, semDuplicados: semDuplicados, FALHAS_PARA_INCIDENTE: FALHAS_PARA_INCIDENTE, URL_STATUS_TIABC: URL_STATUS_TIABC, grupoStatus: grupoStatus
   };
 }

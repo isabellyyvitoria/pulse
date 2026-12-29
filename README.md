@@ -72,7 +72,7 @@ Sem frameworks e sem etapa de build: são três arquivos (`index.html`, `style.c
 
 ## Testes
 
-Os testes automatizados foram executados com sucesso: **23 verificações aprovadas**, cobrindo validação de URL, classificação de todos os estados, disponibilidade e média, CSV, poda do histórico, incidentes com duração/recuperação, falhas consecutivas, gravidade, comparação de períodos, diagnóstico e duração legível.
+Os testes automatizados foram executados com sucesso: **26 verificações aprovadas**, cobrindo validação de URL, classificação de todos os estados, disponibilidade e média, CSV, poda do histórico, incidentes com duração/recuperação, falhas consecutivas, gravidade, comparação de períodos, diagnóstico e duração legível.
 
 ```bash
 node tests/pulse.test.mjs
@@ -91,6 +91,11 @@ Ele complementa os outros projetos do portfólio — configurar a infraestrutura
 **Isabelly Santos**
 
 Técnica em Redes de Computadores e fundadora do TIABC Vagas, com interesse em infraestrutura, Segurança da Informação, Cloud Computing e Ciência de Dados.
+
+
+## Sem alarmes falsos
+
+Queda só vira alerta/incidente após **3 falhas confirmadas consecutivas**. Falha isolada fica como "aguardando confirmação" e resultado bloqueado/inconclusivo (CORS/CORP) nunca vira incidente. O monitor padrão do TIABC Vagas usa o endpoint público `https://tiabcvagas.com.br/api/status`, que responde apenas `{ "ok": true, "status": "ok" }`, sem dados internos.
 
 ---
 
