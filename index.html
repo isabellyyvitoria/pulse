@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pulse Monitor — Monitoramento de sites e serviços</title>
+<meta name="description" content="Monitore sites e serviços públicos pelo navegador: status, tempo de resposta, histórico local, alertas e exportação.">
+<meta name="theme-color" content="#65a30d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2317201a'/%3E%3Cpolyline points='4,16 11,16 14,8 19,24 22,16 28,16' fill='none' stroke='%23a3e635' stroke-width='3' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topo">
+  <div class="marca">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><polyline points="4,16 11,16 14,8 19,24 22,16 28,16"/></svg>
+    <div>
+      <h1>Pulse Monitor</h1>
+      <p>Monitoramento de sites e serviços, direto do navegador</p>
+    </div>
+  </div>
+  <div class="acoes-topo">
+    <button id="btn-verificar-todos" class="btn btn-primario" type="button">Verificar todos</button>
+    <button id="btn-pausar" class="btn" type="button" aria-pressed="false">Pausar</button>
+    <button id="btn-notificacoes" class="btn" type="button">Ativar alertas do navegador</button>
+    <button id="btn-tema" class="btn" type="button">Tema escuro</button>
+  </div>
+</header>
+
+<main>
+  <section class="kpis" aria-label="Resumo do monitoramento">
+    <div class="kpi"><span class="kpi-rotulo">Monitores</span><strong id="kpi-total">0</strong></div>
+    <div class="kpi"><span class="kpi-rotulo">Online</span><strong id="kpi-online" class="ok">0</strong></div>
+    <div class="kpi"><span class="kpi-rotulo">Atenção / fora</span><strong id="kpi-problema" class="alerta">0</strong></div>
+    <div class="kpi"><span class="kpi-rotulo">Resposta média</span><strong id="kpi-media">—</strong></div>
+  </section>
+
+  <div class="grade">
+    <div class="coluna">
+      <section class="cartao" aria-labelledby="titulo-adicionar">
+        <h2 id="titulo-adicionar">Adicionar monitor</h2>
+        <form id="form-monitor">
+          <label>Nome
+            <input id="campo-nome" type="text" placeholder="Ex.: Site da empresa" maxlength="60" required>
+          </label>
+          <label>Endereço (URL pública)
+            <input id="campo-url" type="url" placeholder="https://exemplo.com.br" required>
+          </label>
+          <div class="linha-campos">
+            <label>Verificar a cada
+              <select id="campo-intervalo">
+                <option value="0">Só manual</option>
+                <option value="30">30 segundos</option>
+                <option value="60" selected>1 minuto</option>
+                <option value="300">5 minutos</option>
+                <option value="900">15 minutos</option>
+              </select>
+            </label>
+            <label>Alerta de lentidão acima de
+              <select id="campo-limite">
+                <option value="1000">1 segundo</option>
+                <option value="2000" selected>2 segundos</option>
+                <option value="5000">5 segundos</option>
+                <option value="10000">10 segundos</option>
+              </select>
+            </label>
+          </div>
+          <p id="erro-form" class="erro" role="alert" hidden></p>
+          <button class="btn btn-primario btn-largo" type="submit">Adicionar e verificar</button>
+        </form>
+        <p class="nota">A verificação é feita pelo seu navegador. Alguns sites não permitem a leitura do status (CORS): nesses casos o Pulse Monitor confirma que o endereço respondeu, mas não mostra o código HTTP.</p>
+      </section>
+
+      <section aria-labelledby="titulo-monitores">
+        <div class="cabecalho-secao">
+          <h2 id="titulo-monitores">Monitores</h2>
+          <div class="exportar">
+            <button id="btn-exportar-json" class="btn btn-pequeno" type="button">Exportar JSON</button>
+            <button id="btn-exportar-csv" class="btn btn-pequeno" type="button">Exportar CSV</button>
+            <label class="btn btn-pequeno importar">Importar JSON
+              <input id="campo-importar" type="file" accept="application/json,.json" hidden>
+            </label>
+          </div>
+        </div>
+        <div id="lista-monitores" class="lista-monitores"></div>
+        <p id="sem-monitores" class="vazio" hidden>Nenhum monitor ainda. Adicione um site acima para começar.</p>
+      </section>
+    </div>
+
+    <div class="coluna">
+      <section class="cartao" aria-labelledby="titulo-detalhe">
+        <h2 id="titulo-detalhe">Histórico de resposta</h2>
+        <p id="detalhe-nome" class="detalhe-nome">Selecione um monitor para ver o gráfico.</p>
+        <canvas id="grafico" width="640" height="220" aria-label="Gráfico de tempo de resposta do monitor selecionado" role="img"></canvas>
+        <div id="detalhe-stats" class="detalhe-stats"></div>
+        <h3>Últimas verificações</h3>
+        <ul id="lista-verificacoes" class="lista-verificacoes"></ul>
+      </section>
+
+      <section class="cartao" aria-labelledby="titulo-alertas">
+        <div class="cabecalho-secao">
+          <h2 id="titulo-alertas">Alertas</h2>
+          <button id="btn-limpar-alertas" class="btn btn-pequeno" type="button">Limpar</button>
+        </div>
+        <ul id="lista-alertas" class="lista-alertas"></ul>
+        <p id="sem-alertas" class="vazio">Nenhum alerta por enquanto.</p>
+      </section>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <p>Isabelly Santos · Técnica em Redes de Computadores · Fundadora do TIABC Vagas</p>
+  <p class="links-rodape">
+    <a href="https://www.linkedin.com/in/isabellysvantos" target="_blank" rel="noopener">LinkedIn</a>
+    <a href="https://github.com/isabellyyvitoria" target="_blank" rel="noopener">GitHub</a>
+  </p>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>
