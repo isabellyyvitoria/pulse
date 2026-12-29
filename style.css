@@ -70,7 +70,7 @@ body.escuro .btn-primario { color: #17201a; }
   display: flex; flex-direction: column; gap: 2px;
 }
 .kpi-rotulo { color: var(--suave); font-size: .85rem; }
-.kpi strong { font-size: 1.6rem; }
+.kpi strong { font-size: 1.6rem; white-space: nowrap; }
 .ok { color: var(--ok); } .alerta { color: var(--atencao); }
 .grade { display: grid; grid-template-columns: 1.05fr .95fr; gap: 20px; align-items: start; }
 .coluna { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
@@ -103,7 +103,7 @@ input[type="text"], input[type="url"], select {
 .monitor-topo { display: flex; align-items: center; gap: 10px; }
 .ponto { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--suave); }
 .ponto.online { background: var(--ok); }
-.ponto.atencao, .ponto.lento { background: var(--atencao); }
+.ponto.atencao, .ponto.lento, .ponto.bloqueado { background: var(--atencao); }
 .ponto.fora { background: var(--fora); }
 .ponto.opaco { background: var(--info); }
 .ponto.verificando { background: var(--lima); animation: pulsa 1s infinite alternate; }
@@ -156,7 +156,6 @@ footer p { margin: 0; }
   .monitor-dados, .monitor-url, .monitor-acoes, .sparkline { margin-left: 0; }
   .sparkline { max-width: 100%; }
 }
-.kpis{grid-template-columns:repeat(4,1fr)}
 .status-geral{margin-bottom:20px}.lista-status{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:12px}
 .status-item{display:flex;align-items:center;gap:9px;border:1px solid var(--borda);border-radius:12px;padding:11px 12px;flex-wrap:wrap}
 .status-item span:last-child{color:var(--suave);margin-left:auto}.status-item.fora{border-color:var(--fora)}.status-item.degradado{border-color:var(--atencao)}
@@ -170,3 +169,5 @@ footer p { margin: 0; }
 .gravidade.media{color:var(--atencao);border-color:var(--atencao)}.gravidade.info{color:var(--ok);border-color:var(--ok)}
 @media(max-width:860px){.filtros{grid-template-columns:1fr 1fr}}
 @media(max-width:480px){.filtros{grid-template-columns:1fr}.status-item span:last-child{margin-left:21px}}
+
+@media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } .kpi strong { font-size: 1.35rem; } }

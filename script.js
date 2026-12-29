@@ -32,6 +32,11 @@ function classificar(resultado, limiteMs) {
   if (resultado.tipo === 'erro') {
     return { estado: 'fora', rotulo: 'Sem resposta', ok: false };
   }
+  if (resultado.tipo === 'bloqueado') {
+    // O domínio resolve no DNS, mas o site bloqueia a leitura pelo
+    // navegador (CORS/CORP). Isso não prova queda: é inconclusivo.
+    return { estado: 'bloqueado', rotulo: 'Bloqueado pelo site (não confirma queda)', ok: null };
+  }
   if (resultado.tipo === 'opaco') {
     // Respondeu, mas o CORS não deixa ler o código HTTP.
     if (resultado.ms > limiteMs) return { estado: 'lento', rotulo: 'Lento (status não legível)', ok: true };
@@ -50,13 +55,14 @@ function estatisticas(verificacoes) {
   if (!verificacoes.length) {
     return { total: 0, disponibilidade: null, mediaMs: null, minMs: null, maxMs: null };
   }
-  var ok = verificacoes.filter(function (v) { return v.ok; }).length;
+  var conclusivas = verificacoes.filter(function (v) { return v.ok !== null; });
+  var ok = conclusivas.filter(function (v) { return v.ok; }).length;
   var tempos = verificacoes.filter(function (v) { return typeof v.ms === 'number'; })
     .map(function (v) { return v.ms; });
   var media = tempos.length ? Math.round(tempos.reduce(function (a, b) { return a + b; }, 0) / tempos.length) : null;
   return {
     total: verificacoes.length,
-    disponibilidade: Math.round((ok / verificacoes.length) * 1000) / 10,
+    disponibilidade: conclusivas.length ? Math.round((ok / conclusivas.length) * 1000) / 10 : null,
     mediaMs: media,
     minMs: tempos.length ? Math.min.apply(null, tempos) : null,
     maxMs: tempos.length ? Math.max.apply(null, tempos) : null
@@ -95,7 +101,7 @@ function podarHistorico(verificacoes, limite) {
   return verificacoes.slice(verificacoes.length - limite);
 }
 
-function ehProblema(v) { return !!v && (!v.ok || v.estado === 'lento'); }
+function ehProblema(v) { return !!v && v.ok !== null && (!v.ok || v.estado === 'lento'); }
 function gravidadeDe(v) {
   if (!v || v.ok && v.estado !== 'lento') return 'info';
   if (v.estado === 'fora') return 'critica';
@@ -105,7 +111,7 @@ function gravidadeDe(v) {
 function falhasConsecutivas(verificacoes) {
   var total = 0;
   for (var i = verificacoes.length - 1; i >= 0; i--) {
-    if (verificacoes[i].ok) break;
+    if (verificacoes[i].ok || verificacoes[i].ok === null) break;
     total++;
   }
   return total;
@@ -145,6 +151,7 @@ function diagnosticoDisponibilidade(monitor, verificacoes) {
   var falhas = falhasConsecutivas(verificacoes);
   if (!ultima) return { titulo: 'Aguardando primeira verificação', analise: ['Ainda não há medição local para este monitor.'], proximaAcao: 'Verificar agora para iniciar o diagnóstico.' };
   if (ultima.ok && ultima.estado !== 'lento') return { titulo: 'Operacional', analise: ['O endereço respondeu na última verificação.', 'Disponibilidade calculada apenas com o histórico deste navegador.'], proximaAcao: 'Manter o monitoramento e observar tendências de latência.' };
+  if (ultima.estado === 'bloqueado') return { titulo: 'Verificação bloqueada pelo site', analise: ['O domínio responde no DNS, mas o site não permite a leitura pelo navegador (CORS/CORP).', 'Isso não confirma queda nem funcionamento da página.'], proximaAcao: 'Abrir o endereço manualmente para confirmar; para monitorar de verdade, o site precisa permitir a verificação ou usar um verificador externo.' };
   if (ultima.estado === 'lento') return { titulo: 'Degradado por lentidão', analise: ['Respondeu em ' + formatarMs(ultima.ms) + ', acima do limite de ' + formatarMs(monitor.limiteMs) + '.', 'Pode ser rede local, distância, carga do serviço ou resposta pesada.'], proximaAcao: 'Repetir a verificação, comparar com outro monitor e investigar latência antes de declarar queda.' };
   return { titulo: 'Indisponível ou com erro', analise: [ultima.rotulo + '.', falhas + ' falha(s) consecutiva(s) no histórico local.', 'O navegador não confirma a causa interna do serviço.'], proximaAcao: 'Verificar conectividade, endereço monitorado, DNS/HTTPS e disponibilidade do serviço em outra rede.' };
 }
@@ -179,6 +186,22 @@ function monitoresPadrao() {
   ];
 }
 
+function chaveUrl(url) {
+  var valida = validarUrl(url);
+  if (!valida) return String(url || '').toLowerCase();
+  var u = new URL(valida);
+  return u.protocol + '//' + u.hostname.toLowerCase() + (u.port ? ':' + u.port : '') + u.pathname.replace(/\/+$/, '') + u.search;
+}
+function semDuplicados(monitores) {
+  var vistos = {};
+  return monitores.filter(function (m) {
+    var chave = chaveUrl(m.url);
+    if (vistos[chave]) return false;
+    vistos[chave] = true;
+    return true;
+  });
+}
+
 function salvar() {
   try {
     localStorage.setItem(CHAVE_STORAGE, JSON.stringify({
@@ -195,7 +218,7 @@ function carregar() {
     var bruto = localStorage.getItem(CHAVE_STORAGE);
     if (!bruto) { estado.monitores = monitoresPadrao(); return; }
     var dados = JSON.parse(bruto);
-    estado.monitores = (Array.isArray(dados.monitores) ? dados.monitores : []).map(function(m){ m.categoria = m.categoria || 'Site'; return m; });
+    estado.monitores = semDuplicados((Array.isArray(dados.monitores) ? dados.monitores : []).map(function(m){ m.categoria = m.categoria || 'Site'; return m; }));
     estado.historico = dados.historico || {};
     estado.alertas = Array.isArray(dados.alertas) ? dados.alertas : [];
     estado.temaEscuro = !!dados.temaEscuro;
@@ -236,9 +259,26 @@ function verificarUrl(url) {
           return { tipo: 'opaco', statusHttp: null, ms: r.ms };
         })
         .catch(function () {
-          return { tipo: 'erro', statusHttp: null, ms: null };
+          return dominioResolve(url).then(function (resolve) {
+            return { tipo: resolve ? 'bloqueado' : 'erro', statusHttp: null, ms: null };
+          });
         });
     });
+}
+
+// Último recurso: se nem CORS nem no-cors responderam, confere se o
+// domínio existe no DNS. Resolveu = o site provavelmente bloqueia a
+// verificação (ex.: CORP same-origin); não resolveu = sem resposta.
+function dominioResolve(url) {
+  try {
+    var host = new URL(url).hostname;
+    if (host === 'localhost') return Promise.resolve(true);
+    return fetch('https://cloudflare-dns.com/dns-query?name=' + encodeURIComponent(host) + '&type=A',
+      { headers: { accept: 'application/dns-json' }, cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { return d.Status === 0 && Array.isArray(d.Answer) && d.Answer.length > 0; })
+      .catch(function () { return false; });
+  } catch (e) { return Promise.resolve(false); }
 }
 
 function ultimaVerificacao(monitorId) {
@@ -275,9 +315,10 @@ function verificarMonitor(monitor) {
 
     // Alerta só quando muda de situação, para não repetir a cada ciclo.
     var falhas = falhasConsecutivas(estado.historico[monitor.id]);
-    if (!registro.ok && falhas === 3) registrarAlerta(monitor, '3 falhas consecutivas: ' + registro.rotulo, 'critica');
+    if (registro.ok === false && falhas === 3) registrarAlerta(monitor, '3 falhas consecutivas: ' + registro.rotulo, 'critica');
     else if (!anterior || anterior.estado !== registro.estado) {
-      if (!registro.ok) registrarAlerta(monitor, registro.rotulo + ' em ' + monitor.url, gravidadeDe(registro));
+      if (registro.ok === false) registrarAlerta(monitor, registro.rotulo + ' em ' + monitor.url, gravidadeDe(registro));
+      else if (registro.estado === 'bloqueado') registrarAlerta(monitor, 'Verificação bloqueada pelo site (CORS/CORP): não confirma queda.', 'media');
       else if (registro.estado === 'lento') registrarAlerta(monitor, 'Respondendo lento: ' + formatarMs(registro.ms), 'media');
       else if (anterior && ehProblema(anterior)) registrarAlerta(monitor, 'Recuperado: voltou a responder (' + formatarMs(registro.ms) + ').', 'info');
     }
@@ -339,6 +380,7 @@ function desenharSparkline(canvas, verificacoes) {
 
 function grupoStatus(ultima) {
   if (!ultima) return 'aguardando';
+  if (ultima.ok === null) return 'degradado';
   if (!ultima.ok) return 'fora';
   if (ultima.estado === 'lento') return 'degradado';
   return 'online';
@@ -448,7 +490,7 @@ function renderizarResumo() {
   el('kpi-media').textContent = formatarMs(stats.mediaMs);
   el('kpi-uptime').textContent = stats.disponibilidade === null ? '—' : String(stats.disponibilidade).replace('.', ',') + '%';
   el('kpi-verificacoes').textContent = stats.total;
-  el('kpi-incidentes').textContent = ativos + ' ativo(s) / ' + incidentes.length;
+  el('kpi-incidentes').textContent = ativos + ' / ' + incidentes.length;
   el('kpi-pico').textContent = formatarMs(stats.maxMs);
   renderizarStatus(); renderizarIncidentes(incidentes);
 }
@@ -461,7 +503,7 @@ function renderizarStatus() {
     item.innerHTML='<span class="ponto '+(ultima?ultima.estado:'aguardando')+'"></span><strong>'+escaparHtml(m.nome)+'</strong><span>'+escaparHtml(m.categoria||'Site')+'</span><span>'+(ultima?escaparHtml(ultima.rotulo)+' · '+formatarMs(ultima.ms):'Aguardando')+'</span>';
     lista.appendChild(item);
   });
-  el('status-resumo').textContent = contagem.online+' operacional(is), '+contagem.degradado+' degradado(s), '+contagem.fora+' indisponível(is), '+contagem.aguardando+' aguardando.';
+  el('status-resumo').textContent = contagem.online+' operacional(is), '+contagem.degradado+' degradado(s)/bloqueado(s), '+contagem.fora+' indisponível(is), '+contagem.aguardando+' aguardando.';
 }
 function renderizarIncidentes(incidentes) {
   incidentes = incidentes || derivarIncidentes(estado.monitores, estado.historico);
@@ -621,7 +663,7 @@ function importarJson(arquivo) {
   return arquivo.text().then(function (texto) {
     var dados = JSON.parse(texto);
     if (!Array.isArray(dados.monitores)) throw new Error('formato inválido');
-    estado.monitores = dados.monitores.filter(function (m) {
+    estado.monitores = semDuplicados(dados.monitores.filter(function (m) {
       return m && m.nome && validarUrl(m.url);
     }).map(function (m) {
       return {
@@ -629,7 +671,7 @@ function importarJson(arquivo) {
         intervaloSeg: Number(m.intervaloSeg) || 0, limiteMs: Number(m.limiteMs) || 2000,
         ativo: m.ativo !== false
       };
-    });
+    }));
     estado.historico = dados.historico || {};
     estado.alertas = Array.isArray(dados.alertas) ? dados.alertas : [];
     estado.selecionadoId = estado.monitores.length ? estado.monitores[0].id : null;
@@ -660,6 +702,9 @@ function iniciar() {
     var erro = el('erro-form');
     if (!nome) { erro.textContent = 'Dê um nome ao monitor.'; erro.hidden = false; return; }
     if (!url) { erro.textContent = 'Endereço inválido. Use algo como https://exemplo.com.br'; erro.hidden = false; return; }
+    if (estado.monitores.some(function (m) { return chaveUrl(m.url) === chaveUrl(url); })) {
+      erro.textContent = 'Esse endereço já está sendo monitorado.'; erro.hidden = false; return;
+    }
     erro.hidden = true;
     var monitor = {
       id: novoId(), nome: nome, categoria: el('campo-categoria').value, url: url,
@@ -730,6 +775,6 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     validarUrl: validarUrl, classificar: classificar, estatisticas: estatisticas,
     formatarMs: formatarMs, gerarCsv: gerarCsv, podarHistorico: podarHistorico,
-    escaparCsv: escaparCsv, derivarIncidentes: derivarIncidentes, falhasConsecutivas: falhasConsecutivas, compararPeriodos: compararPeriodos, diagnosticoDisponibilidade: diagnosticoDisponibilidade, formatarDuracao: formatarDuracao, gravidadeDe: gravidadeDe
+    escaparCsv: escaparCsv, derivarIncidentes: derivarIncidentes, falhasConsecutivas: falhasConsecutivas, compararPeriodos: compararPeriodos, diagnosticoDisponibilidade: diagnosticoDisponibilidade, formatarDuracao: formatarDuracao, gravidadeDe: gravidadeDe, chaveUrl: chaveUrl, semDuplicados: semDuplicados
   };
 }

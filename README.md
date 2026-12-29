@@ -37,12 +37,12 @@ O Pulse Monitor nasceu dessa necessidade prática: um painel simples, sem cadast
 
 1. O navegador faz uma requisição `GET` para o endereço, tentando ler o código HTTP da resposta (modo CORS).
 2. Se o site não permitir a leitura, a verificação é repetida sem ler a resposta (modo `no-cors`). Se o endereço responder, ele está no ar — só não é possível saber o código HTTP, e o painel mostra isso de forma explícita: "Respondeu (status não legível)".
-3. Se nenhuma das tentativas responder dentro do timeout, o monitor é marcado como "Sem resposta".
+3. Se nenhuma das tentativas responder, o Pulse confere o DNS do domínio: se ele resolve, o site provavelmente bloqueia a verificação e o resultado é inconclusivo ("Bloqueado pelo site"); se não resolve, o monitor é marcado como "Sem resposta".
 4. O tempo de resposta é medido no navegador e comparado ao limite de lentidão definido para aquele monitor.
 
 ## Limitações (importante)
 
-- **CORS**: a maioria dos sites não autoriza a leitura do status por páginas de outra origem. Nesses casos o Pulse Monitor confirma que o endereço respondeu e mede o tempo, mas não mostra o código HTTP. Um site que responde com erro 500 sem liberar CORS pode aparecer apenas como "respondeu".
+- **CORS**: a maioria dos sites não autoriza a leitura do status por páginas de outra origem. Nesses casos o Pulse Monitor confirma que o endereço respondeu e mede o tempo, mas não mostra o código HTTP. Um site que responde com erro 500 sem liberar CORS pode aparecer apenas como "respondeu". Sites que bloqueiam também a requisição sem leitura (ex.: `Cross-Origin-Resource-Policy: same-origin`) aparecem como **"Bloqueado pelo site (não confirma queda)"**: o Pulse confere se o domínio resolve no DNS e trata o resultado como inconclusivo, sem contar como queda nem na disponibilidade.
 - **O monitoramento depende da aba aberta**: sem servidor, as verificações automáticas só acontecem enquanto a página estiver aberta no navegador. Fechar a aba pausa o monitoramento; o histórico já registrado permanece salvo.
 - **Visão de um ponto só**: o resultado reflete a conexão de quem está usando. Se a internet da pessoa cair, todos os monitores podem parecer fora do ar.
 - **Sem verificação de conteúdo**: a ferramenta confirma resposta e tempo, não se o conteúdo da página está correto.
@@ -72,7 +72,7 @@ Sem frameworks e sem etapa de build: são três arquivos (`index.html`, `style.c
 
 ## Testes
 
-Os testes automatizados foram executados com sucesso: **20 verificações aprovadas**, cobrindo validação de URL, classificação de todos os estados, disponibilidade e média, CSV, poda do histórico, incidentes com duração/recuperação, falhas consecutivas, gravidade, comparação de períodos, diagnóstico e duração legível.
+Os testes automatizados foram executados com sucesso: **23 verificações aprovadas**, cobrindo validação de URL, classificação de todos os estados, disponibilidade e média, CSV, poda do histórico, incidentes com duração/recuperação, falhas consecutivas, gravidade, comparação de períodos, diagnóstico e duração legível.
 
 ```bash
 node tests/pulse.test.mjs

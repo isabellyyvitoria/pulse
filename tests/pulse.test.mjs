@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert';
 
 const require = createRequire(import.meta.url);
-const { validarUrl, classificar, estatisticas, formatarMs, gerarCsv, podarHistorico, derivarIncidentes, falhasConsecutivas, compararPeriodos, diagnosticoDisponibilidade, formatarDuracao, gravidadeDe } =
+const { validarUrl, classificar, estatisticas, formatarMs, gerarCsv, podarHistorico, derivarIncidentes, falhasConsecutivas, compararPeriodos, diagnosticoDisponibilidade, formatarDuracao, gravidadeDe, semDuplicados } =
   require('../script.js');
 
 let total = 0;
@@ -116,4 +116,18 @@ verifica('diagnóstico sugere próxima ação sem inventar causa', () => {
 });
 verifica('duração legível', () => { assert.equal(formatarDuracao(90000),'2 min'); });
 
+// Regressões: site que bloqueia verificação (CORS/CORP) não é queda,
+// duplicados por URL são removidos.
+  const b = classificar({ tipo: 'bloqueado', statusHttp: null, ms: null }, 2000);
+  verifica('bloqueado é inconclusivo, não queda', () => { assert.equal(b.estado, 'bloqueado'); assert.equal(b.ok, null); });
+  const st = estatisticas([{ ok: true, ms: 100 }, { ok: null, ms: null }]);
+  verifica('disponibilidade ignora inconclusivos', () => assert.equal(st.disponibilidade, 100));
+  const lista = semDuplicados([
+    { nome: 'TIABC Vagas', url: 'https://tiabcvagas.com.br/' },
+    { nome: 'TIABC Vagas', url: 'https://tiabcvagas.com.br' },
+    { nome: 'GitHub', url: 'https://github.com/' }
+  ]);
+  verifica('duplicado por URL removido', () => assert.equal(lista.length, 2));
+
 console.log(`\n${total} verificações aprovadas.`);
+
