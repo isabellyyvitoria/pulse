@@ -2,7 +2,9 @@
 
 ![Pulse Monitor](assets/previa.svg)
 
-Ferramenta de monitoramento de sites e serviços públicos que roda inteiramente no navegador: a pessoa adiciona os endereços que quer acompanhar e o Pulse Monitor verifica se estão respondendo, mede o tempo de resposta, guarda o histórico localmente e alerta quando algo sai do normal.
+**Monitoramento de sites e serviços**
+
+Projeto independente · Dezembro de 2026
 
 ## Demonstração
 
@@ -12,52 +14,77 @@ Repositório: [github.com/isabellyyvitoria/pulse](https://github.com/isabellyyvi
 
 ## Sobre o projeto
 
-Monitorar um site não precisa começar com uma infraestrutura completa. Para quem mantém um site, um portfólio ou um serviço pequeno, saber rapidamente se o endereço está no ar, se está lento ou se parou de responder já resolve a maior parte das dúvidas do dia a dia.
+O Pulse Monitor é uma aplicação web desenvolvida para acompanhar a disponibilidade e o tempo de resposta de sites e serviços por meio de verificações realizadas diretamente no navegador.
 
-O Pulse Monitor nasceu dessa necessidade prática: um painel simples, sem cadastro e sem servidor, que faz verificações reais a partir do navegador de quem usa e transforma o resultado em informação legível — status, tempo de resposta, disponibilidade e histórico.
+A ferramenta permite cadastrar endereços públicos, acompanhar seus estados, consultar históricos de resposta e visualizar alertas relacionados ao comportamento dos serviços monitorados.
+
+O Pulse não é um painel de monitoramento de CPU, memória e disco de servidores. Ele acompanha sites e serviços web a partir do navegador de quem usa.
+
+## Objetivo
+
+Desenvolver uma solução de monitoramento acessível e centralizada, aplicando conceitos de disponibilidade, desempenho, acompanhamento de serviços e observabilidade.
 
 ## Funcionalidades
 
-- **Adicionar monitores**: nome, URL pública, intervalo de verificação (manual, 30 segundos, 1, 5 ou 15 minutos) e limite de lentidão configurável.
-- **Verificação real**: requisição HTTP feita pelo navegador, com medição do tempo de resposta e timeout de 10 segundos.
-- **Classificação do resultado**: online, online mas lento, atenção (HTTP 4xx), erro do servidor (HTTP 5xx), respondeu com status não legível e sem resposta.
-- **Dashboard de disponibilidade**: monitores, operacionais, degradados/indisponíveis, resposta média, disponibilidade geral, total de verificações, incidentes ativos/total e pico de latência.
-- **Página/seção de status**: serviços operacionais, degradados, indisponíveis ou aguardando, com categoria e última medição.
-- **Central de incidentes**: sequências de lentidão ou indisponibilidade derivadas do histórico local, com início, duração, gravidade, quantidade de verificações e recuperação.
-- **Diagnóstico de disponibilidade**: análise por regras do estado atual, falhas consecutivas e próxima ação sugerida, sem afirmar causa interna que o navegador não pode confirmar.
-- **Histórico local**: últimas 300 verificações de cada monitor salvas no navegador (`localStorage`), com disponibilidade calculada, média, resposta mais rápida e mais lenta.
-- **Gráficos**: sparkline em cada monitor e gráfico de latência do selecionado, com limite de lentidão, falhas, pico identificado e comparação das últimas 10 verificações com as 10 anteriores.
-- **Alertas por gravidade**: indisponibilidade crítica, erro HTTP alto, lentidão média, recuperação informativa e alerta específico em 3 falhas consecutivas, com notificação opcional do navegador.
-- **Organização**: busca por nome/endereço, filtro por status e categoria (Site, API, Serviço, Infraestrutura ou Outro) e ordenação por nome, status, disponibilidade ou latência.
-- **Controle**: verificar agora, pausar um monitor, pausar todas as verificações e excluir monitores.
-- **Exportar e importar**: histórico completo em JSON, verificações em CSV e importação de um JSON exportado anteriormente.
-- **Tema claro e escuro**, layout responsivo e alvos de toque adequados ao celular.
+- Cadastro de sites e serviços por URL.
+- Verificação individual e geral dos endereços cadastrados.
+- Configuração do intervalo entre verificações.
+- Definição de limites para alertas de lentidão.
+- Acompanhamento dos estados dos monitores.
+- Dashboard com disponibilidade geral, tempo médio de resposta, total de verificações, incidentes e pico de latência.
+- Seção de status com serviços operacionais, degradados, indisponíveis ou aguardando verificação.
+- Central de incidentes com início, duração, gravidade e recuperação.
+- Diagnóstico de disponibilidade com análise do evento e próxima ação sugerida.
+- Histórico de verificações com visualização gráfica.
+- Sistema de alertas no painel, com diferentes níveis de gravidade.
+- Notificações pelo navegador.
+- Exportação de dados em JSON e CSV.
+- Importação de configurações em JSON.
+- Busca, filtros por status e categoria e ordenação dos monitores.
+- Opção de pausar e retomar o monitoramento.
+- Alternância entre temas visuais claro e escuro.
+- Layout responsivo para computador e celular.
 
 ## Como a verificação funciona
 
-1. O navegador faz uma requisição `GET` para o endereço, tentando ler o código HTTP da resposta (modo CORS).
-2. Se o site não permitir a leitura, a verificação é repetida sem ler a resposta (modo `no-cors`). Se o endereço responder, ele está no ar — só não é possível saber o código HTTP, e o painel mostra isso de forma explícita: "Respondeu (status não legível)".
-3. Se nenhuma das tentativas responder, o Pulse confere o DNS do domínio: se ele resolve, o site provavelmente bloqueia a verificação e o resultado é inconclusivo ("Bloqueado pelo site"); se não resolve, o monitor é marcado como "Sem resposta".
-4. O tempo de resposta é medido no navegador e comparado ao limite de lentidão definido para aquele monitor.
+1. O navegador faz uma requisição para o endereço cadastrado e mede o tempo de resposta.
+2. Quando o site permite, o Pulse lê o código HTTP da resposta e classifica o resultado.
+3. Quando a leitura é bloqueada, o Pulse tenta confirmar se o endereço responde sem ler o conteúdo da resposta.
+4. Se a verificação for bloqueada pelo site, o resultado é tratado como inconclusivo, sem afirmar queda.
+5. O resultado é comparado ao limite de lentidão definido para aquele monitor e registrado no histórico local.
 
-## Limitações (importante)
+## Sem alarmes falsos
 
-- **CORS**: a maioria dos sites não autoriza a leitura do status por páginas de outra origem. Nesses casos o Pulse Monitor confirma que o endereço respondeu e mede o tempo, mas não mostra o código HTTP. Um site que responde com erro 500 sem liberar CORS pode aparecer apenas como "respondeu". Sites que bloqueiam também a requisição sem leitura (ex.: `Cross-Origin-Resource-Policy: same-origin`) aparecem como **"Bloqueado pelo site (não confirma queda)"**: o Pulse confere se o domínio resolve no DNS e trata o resultado como inconclusivo, sem contar como queda nem na disponibilidade.
-- **O monitoramento depende da aba aberta**: sem servidor, as verificações automáticas só acontecem enquanto a página estiver aberta no navegador. Fechar a aba pausa o monitoramento; o histórico já registrado permanece salvo.
-- **Visão de um ponto só**: o resultado reflete a conexão de quem está usando. Se a internet da pessoa cair, todos os monitores podem parecer fora do ar.
-- **Sem verificação de conteúdo**: a ferramenta confirma resposta e tempo, não se o conteúdo da página está correto.
-- **Histórico local**: os dados ficam no navegador daquele aparelho. Limpar os dados do navegador apaga o histórico — por isso existe a exportação em JSON/CSV.
+Queda só vira alerta ou incidente após **3 falhas confirmadas consecutivas**. Falha isolada fica como aguardando confirmação, e resultado bloqueado ou inconclusivo nunca vira incidente.
 
-## Tecnologias utilizadas
+## Aplicação prática
+
+O projeto demonstra a aplicação de conceitos de monitoramento de disponibilidade e desempenho de serviços web.
+
+Também aborda limitações técnicas de verificações realizadas no navegador, como as políticas de CORS, que podem restringir o acesso às informações de resposta HTTP de determinados endereços.
+
+## Limitações
+
+- As verificações são feitas pelo navegador, não por um servidor central de monitoramento.
+- O monitoramento automático depende da página aberta no navegador.
+- O resultado reflete a conexão de quem está usando a ferramenta.
+- A ferramenta confirma resposta e tempo, não se o conteúdo da página está correto.
+- O histórico fica salvo localmente no navegador daquele aparelho.
+- Alguns sites podem bloquear a leitura do status HTTP; nesses casos, o Pulse mostra o resultado de forma explícita e sem inventar queda.
+
+## Tecnologias
 
 | Tecnologia | Aplicação |
 | --- | --- |
-| HTML5 | Estrutura da interface |
-| CSS3 | Identidade visual, temas e responsividade |
-| JavaScript | Verificações HTTP, classificação, histórico, gráficos em canvas, alertas e exportação |
-| Git e GitHub | Controle de versão e organização do código |
+| HTML | Estrutura da interface |
+| CSS | Identidade visual, temas e responsividade |
+| JavaScript | Lógica de monitoramento, classificação, alertas, gráficos e exportação |
+| Fetch API | Verificações HTTP realizadas pelo navegador |
+| localStorage | Histórico e configurações salvos localmente |
+| Notifications API | Notificações opcionais do navegador |
+| Canvas | Gráficos de tempo de resposta e sparklines |
 
-Sem frameworks e sem etapa de build: são três arquivos (`index.html`, `style.css` e `script.js`) que podem ser publicados em qualquer hospedagem estática.
+Sem frameworks e sem etapa de build: o projeto é organizado em `index.html`, `style.css` e `script.js`.
 
 ## Estrutura do projeto
 
@@ -65,37 +92,30 @@ Sem frameworks e sem etapa de build: são três arquivos (`index.html`, `style.c
 | --- | --- |
 | `index.html` | Estrutura e conteúdo da interface |
 | `style.css` | Estilização, temas claro/escuro e adaptação ao celular |
-| `script.js` | Verificações, classificação de status, estatísticas, gráficos, alertas, exportação/importação |
+| `script.js` | Verificações, classificação de status, estatísticas, gráficos, alertas, exportação e importação |
 | `tests/pulse.test.mjs` | Testes automatizados da lógica |
 | `assets/previa.svg` | Faixa de apresentação do projeto |
 | `README.md` | Documentação do projeto |
 
 ## Testes
 
-Os testes automatizados foram executados com sucesso: **26 verificações aprovadas**, cobrindo validação de URL, classificação de todos os estados, disponibilidade e média, CSV, poda do histórico, incidentes com duração/recuperação, falhas consecutivas, gravidade, comparação de períodos, diagnóstico e duração legível.
+Os testes automatizados foram executados com sucesso: **26 verificações aprovadas**, cobrindo validação de URL, classificação de estados, disponibilidade, média, CSV, histórico, incidentes, falhas consecutivas, gravidade, comparação de períodos e diagnóstico.
 
 ```bash
 node tests/pulse.test.mjs
 ```
 
-Além dos testes automatizados, as verificações foram conferidas contra endereços reais: site no ar respondendo HTTP 200, página inexistente respondendo HTTP 404 (classificada como atenção) e domínio inexistente (classificado como sem resposta).
-
 ## Minha participação
 
-O projeto foi desenvolvido como parte de uma coleção independente de aplicações voltadas à prática de conhecimentos em tecnologia, conectando Redes de Computadores e infraestrutura a uma necessidade real: acompanhar se os serviços que eu mantenho estão respondendo bem.
-
-Ele complementa os outros projetos do portfólio — configurar a infraestrutura, diagnosticar a conectividade, atender chamados e, agora, monitorar serviços de verdade.
+Desenvolvi o Pulse Monitor como um projeto independente para praticar monitoramento de disponibilidade, desempenho de serviços web e organização de dados, conectando Redes de Computadores a uma necessidade real: acompanhar se os serviços que mantenho estão respondendo bem.
 
 ## Desenvolvedora
 
 **Isabelly Santos**
 
-Técnica em Redes de Computadores e fundadora do TIABC Vagas, com interesse em infraestrutura, Segurança da Informação, Cloud Computing e Ciência de Dados.
+Técnica em Redes de Computadores e fundadora do TIABC Vagas.
 
-
-## Sem alarmes falsos
-
-Queda só vira alerta/incidente após **3 falhas confirmadas consecutivas**. Falha isolada fica como "aguardando confirmação" e resultado bloqueado/inconclusivo (CORS/CORP) nunca vira incidente. O monitor padrão do TIABC Vagas usa o endpoint público `https://tiabcvagas.com.br/api/status`, que responde apenas `{ "ok": true, "status": "ok" }`, sem dados internos.
+[LinkedIn](https://www.linkedin.com/in/isabellysvantos) · [GitHub](https://github.com/isabellyyvitoria)
 
 ---
 
