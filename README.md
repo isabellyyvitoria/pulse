@@ -21,10 +21,14 @@ O Pulse Monitor nasceu dessa necessidade prática: um painel simples, sem cadast
 - **Adicionar monitores**: nome, URL pública, intervalo de verificação (manual, 30 segundos, 1, 5 ou 15 minutos) e limite de lentidão configurável.
 - **Verificação real**: requisição HTTP feita pelo navegador, com medição do tempo de resposta e timeout de 10 segundos.
 - **Classificação do resultado**: online, online mas lento, atenção (HTTP 4xx), erro do servidor (HTTP 5xx), respondeu com status não legível e sem resposta.
-- **Painel de resumo**: total de monitores, quantos estão online, quantos estão em atenção/fora e tempo médio de resposta.
+- **Dashboard de disponibilidade**: monitores, operacionais, degradados/indisponíveis, resposta média, disponibilidade geral, total de verificações, incidentes ativos/total e pico de latência.
+- **Página/seção de status**: serviços operacionais, degradados, indisponíveis ou aguardando, com categoria e última medição.
+- **Central de incidentes**: sequências de lentidão ou indisponibilidade derivadas do histórico local, com início, duração, gravidade, quantidade de verificações e recuperação.
+- **Diagnóstico de disponibilidade**: análise por regras do estado atual, falhas consecutivas e próxima ação sugerida, sem afirmar causa interna que o navegador não pode confirmar.
 - **Histórico local**: últimas 300 verificações de cada monitor salvas no navegador (`localStorage`), com disponibilidade calculada, média, resposta mais rápida e mais lenta.
-- **Gráficos**: sparkline em cada monitor e gráfico de histórico do monitor selecionado, com linha do limite de lentidão e marcação das falhas.
-- **Alertas**: registro de mudanças de situação (caiu, ficou lento, voltou), com opção de notificação do navegador.
+- **Gráficos**: sparkline em cada monitor e gráfico de latência do selecionado, com limite de lentidão, falhas, pico identificado e comparação das últimas 10 verificações com as 10 anteriores.
+- **Alertas por gravidade**: indisponibilidade crítica, erro HTTP alto, lentidão média, recuperação informativa e alerta específico em 3 falhas consecutivas, com notificação opcional do navegador.
+- **Organização**: busca por nome/endereço, filtro por status e categoria (Site, API, Serviço, Infraestrutura ou Outro) e ordenação por nome, status, disponibilidade ou latência.
 - **Controle**: verificar agora, pausar um monitor, pausar todas as verificações e excluir monitores.
 - **Exportar e importar**: histórico completo em JSON, verificações em CSV e importação de um JSON exportado anteriormente.
 - **Tema claro e escuro**, layout responsivo e alvos de toque adequados ao celular.
@@ -68,7 +72,7 @@ Sem frameworks e sem etapa de build: são três arquivos (`index.html`, `style.c
 
 ## Testes
 
-Os testes automatizados foram executados com sucesso: **14 verificações aprovadas**, cobrindo validação de URL, classificação de todos os estados (online, lento, atenção, erro do servidor, resposta opaca por CORS e sem resposta), cálculo de disponibilidade e média, formatação de tempo, geração de CSV e poda do histórico.
+Os testes automatizados foram executados com sucesso: **20 verificações aprovadas**, cobrindo validação de URL, classificação de todos os estados, disponibilidade e média, CSV, poda do histórico, incidentes com duração/recuperação, falhas consecutivas, gravidade, comparação de períodos, diagnóstico e duração legível.
 
 ```bash
 node tests/pulse.test.mjs

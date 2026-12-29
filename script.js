@@ -95,6 +95,65 @@ function podarHistorico(verificacoes, limite) {
   return verificacoes.slice(verificacoes.length - limite);
 }
 
+function ehProblema(v) { return !!v && (!v.ok || v.estado === 'lento'); }
+function gravidadeDe(v) {
+  if (!v || v.ok && v.estado !== 'lento') return 'info';
+  if (v.estado === 'fora') return 'critica';
+  if (v.estado === 'atencao') return 'alta';
+  return 'media';
+}
+function falhasConsecutivas(verificacoes) {
+  var total = 0;
+  for (var i = verificacoes.length - 1; i >= 0; i--) {
+    if (verificacoes[i].ok) break;
+    total++;
+  }
+  return total;
+}
+// Incidente = sequência contínua de lentidão/indisponibilidade no histórico local.
+function derivarIncidentes(monitores, historico, agora) {
+  var incidentes = [];
+  monitores.forEach(function (monitor) {
+    var lista = historico[monitor.id] || [], atual = null;
+    lista.forEach(function (v) {
+      if (ehProblema(v)) {
+        if (!atual) atual = { monitorId: monitor.id, monitor: monitor.nome, inicio: v.quando, fim: null, verificacoes: 0, gravidade: gravidadeDe(v), rotulo: v.rotulo, recuperado: false };
+        atual.verificacoes++;
+        if (gravidadeDe(v) === 'critica') atual.gravidade = 'critica';
+        else if (gravidadeDe(v) === 'alta' && atual.gravidade !== 'critica') atual.gravidade = 'alta';
+        atual.rotulo = v.rotulo;
+      } else if (atual) {
+        atual.fim = v.quando; atual.recuperado = true; incidentes.push(atual); atual = null;
+      }
+    });
+    if (atual) incidentes.push(atual);
+  });
+  incidentes.forEach(function (i) { i.duracaoMs = Math.max(0, (i.fim || agora || Date.now()) - i.inicio); });
+  return incidentes.sort(function (a,b) { return b.inicio - a.inicio; });
+}
+function compararPeriodos(verificacoes, tamanho) {
+  tamanho = tamanho || 10;
+  var atual = verificacoes.slice(-tamanho);
+  var anterior = verificacoes.slice(-tamanho * 2, -tamanho);
+  var a = estatisticas(atual), b = estatisticas(anterior);
+  return { atual: a, anterior: b,
+    variacaoMediaMs: a.mediaMs !== null && b.mediaMs !== null ? a.mediaMs - b.mediaMs : null,
+    variacaoDisponibilidade: a.disponibilidade !== null && b.disponibilidade !== null ? Math.round((a.disponibilidade-b.disponibilidade)*10)/10 : null };
+}
+function diagnosticoDisponibilidade(monitor, verificacoes) {
+  var ultima = verificacoes[verificacoes.length - 1] || null;
+  var falhas = falhasConsecutivas(verificacoes);
+  if (!ultima) return { titulo: 'Aguardando primeira verificação', analise: ['Ainda não há medição local para este monitor.'], proximaAcao: 'Verificar agora para iniciar o diagnóstico.' };
+  if (ultima.ok && ultima.estado !== 'lento') return { titulo: 'Operacional', analise: ['O endereço respondeu na última verificação.', 'Disponibilidade calculada apenas com o histórico deste navegador.'], proximaAcao: 'Manter o monitoramento e observar tendências de latência.' };
+  if (ultima.estado === 'lento') return { titulo: 'Degradado por lentidão', analise: ['Respondeu em ' + formatarMs(ultima.ms) + ', acima do limite de ' + formatarMs(monitor.limiteMs) + '.', 'Pode ser rede local, distância, carga do serviço ou resposta pesada.'], proximaAcao: 'Repetir a verificação, comparar com outro monitor e investigar latência antes de declarar queda.' };
+  return { titulo: 'Indisponível ou com erro', analise: [ultima.rotulo + '.', falhas + ' falha(s) consecutiva(s) no histórico local.', 'O navegador não confirma a causa interna do serviço.'], proximaAcao: 'Verificar conectividade, endereço monitorado, DNS/HTTPS e disponibilidade do serviço em outra rede.' };
+}
+function formatarDuracao(ms) {
+  if (ms < 60000) return Math.max(1, Math.round(ms/1000)) + ' s';
+  if (ms < 3600000) return Math.round(ms/60000) + ' min';
+  return (ms/3600000).toFixed(1).replace('.', ',') + ' h';
+}
+
 // ---------- estado ----------
 
 var estado = {
@@ -114,9 +173,9 @@ function novoId() {
 
 function monitoresPadrao() {
   return [
-    { id: novoId(), nome: 'TIABC Vagas', url: 'https://tiabcvagas.com.br/', intervaloSeg: 300, limiteMs: 2000, ativo: true },
-    { id: novoId(), nome: 'GitHub', url: 'https://github.com/', intervaloSeg: 300, limiteMs: 2000, ativo: true },
-    { id: novoId(), nome: 'Example', url: 'https://example.com/', intervaloSeg: 0, limiteMs: 2000, ativo: true }
+    { id: novoId(), nome: 'TIABC Vagas', categoria: 'Site', url: 'https://tiabcvagas.com.br/', intervaloSeg: 300, limiteMs: 2000, ativo: true },
+    { id: novoId(), nome: 'GitHub', categoria: 'Serviço', url: 'https://github.com/', intervaloSeg: 300, limiteMs: 2000, ativo: true },
+    { id: novoId(), nome: 'Example', categoria: 'Site', url: 'https://example.com/', intervaloSeg: 0, limiteMs: 2000, ativo: true }
   ];
 }
 
@@ -136,7 +195,7 @@ function carregar() {
     var bruto = localStorage.getItem(CHAVE_STORAGE);
     if (!bruto) { estado.monitores = monitoresPadrao(); return; }
     var dados = JSON.parse(bruto);
-    estado.monitores = Array.isArray(dados.monitores) ? dados.monitores : [];
+    estado.monitores = (Array.isArray(dados.monitores) ? dados.monitores : []).map(function(m){ m.categoria = m.categoria || 'Site'; return m; });
     estado.historico = dados.historico || {};
     estado.alertas = Array.isArray(dados.alertas) ? dados.alertas : [];
     estado.temaEscuro = !!dados.temaEscuro;
@@ -187,8 +246,8 @@ function ultimaVerificacao(monitorId) {
   return lista.length ? lista[lista.length - 1] : null;
 }
 
-function registrarAlerta(monitor, texto) {
-  estado.alertas.unshift({ quando: Date.now(), monitor: monitor.nome, texto: texto });
+function registrarAlerta(monitor, texto, gravidade) {
+  estado.alertas.unshift({ quando: Date.now(), monitor: monitor.nome, texto: texto, gravidade: gravidade || 'info' });
   estado.alertas = estado.alertas.slice(0, LIMITE_ALERTAS);
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try { new Notification('Pulse Monitor — ' + monitor.nome, { body: texto }); } catch (e) { /* sem notificação */ }
@@ -215,10 +274,12 @@ function verificarMonitor(monitor) {
     estado.historico[monitor.id] = podarHistorico(estado.historico[monitor.id], LIMITE_HISTORICO_POR_MONITOR);
 
     // Alerta só quando muda de situação, para não repetir a cada ciclo.
-    if (!anterior || anterior.estado !== registro.estado) {
-      if (!registro.ok) registrarAlerta(monitor, registro.rotulo + ' em ' + monitor.url);
-      else if (registro.estado === 'lento') registrarAlerta(monitor, 'Respondendo lento: ' + formatarMs(registro.ms));
-      else if (anterior && !anterior.ok) registrarAlerta(monitor, 'Voltou a responder (' + formatarMs(registro.ms) + ').');
+    var falhas = falhasConsecutivas(estado.historico[monitor.id]);
+    if (!registro.ok && falhas === 3) registrarAlerta(monitor, '3 falhas consecutivas: ' + registro.rotulo, 'critica');
+    else if (!anterior || anterior.estado !== registro.estado) {
+      if (!registro.ok) registrarAlerta(monitor, registro.rotulo + ' em ' + monitor.url, gravidadeDe(registro));
+      else if (registro.estado === 'lento') registrarAlerta(monitor, 'Respondendo lento: ' + formatarMs(registro.ms), 'media');
+      else if (anterior && ehProblema(anterior)) registrarAlerta(monitor, 'Recuperado: voltou a responder (' + formatarMs(registro.ms) + ').', 'info');
     }
     verificando[monitor.id] = false;
     salvar();
@@ -275,12 +336,39 @@ function desenharSparkline(canvas, verificacoes) {
   });
 }
 
+
+function grupoStatus(ultima) {
+  if (!ultima) return 'aguardando';
+  if (!ultima.ok) return 'fora';
+  if (ultima.estado === 'lento') return 'degradado';
+  return 'online';
+}
+function monitoresFiltrados() {
+  var busca = (el('filtro-busca').value || '').toLowerCase();
+  var status = el('filtro-status').value, categoria = el('filtro-categoria').value, ordem = el('filtro-ordem').value;
+  var lista = estado.monitores.filter(function(m){
+    var ultima = ultimaVerificacao(m.id);
+    return (!busca || (m.nome+' '+m.url).toLowerCase().includes(busca)) &&
+      (!status || grupoStatus(ultima) === status) && (!categoria || (m.categoria||'Site') === categoria);
+  });
+  lista.sort(function(a,b){
+    var ua=ultimaVerificacao(a.id), ub=ultimaVerificacao(b.id);
+    var sa=estatisticas(estado.historico[a.id]||[]), sb=estatisticas(estado.historico[b.id]||[]);
+    if (ordem==='status') return grupoStatus(ua).localeCompare(grupoStatus(ub));
+    if (ordem==='uptime') return (sa.disponibilidade??101)-(sb.disponibilidade??101);
+    if (ordem==='latencia') return (ub&&ub.ms||0)-(ua&&ua.ms||0);
+    return a.nome.localeCompare(b.nome);
+  });
+  return lista;
+}
 function renderizarMonitores() {
   var lista = el('lista-monitores');
   lista.innerHTML = '';
-  el('sem-monitores').hidden = estado.monitores.length > 0;
+  var filtrados = monitoresFiltrados();
+  el('sem-monitores').hidden = filtrados.length > 0;
+  el('sem-monitores').textContent = estado.monitores.length ? 'Nenhum monitor corresponde aos filtros.' : 'Nenhum monitor ainda. Adicione um site acima para começar.';
 
-  estado.monitores.forEach(function (monitor) {
+  filtrados.forEach(function (monitor) {
     var ultima = ultimaVerificacao(monitor.id);
     var stats = estatisticas(estado.historico[monitor.id] || []);
     var estadoAtual = verificando[monitor.id] ? 'verificando' : (ultima ? ultima.estado : 'aguardando');
@@ -298,7 +386,7 @@ function renderizarMonitores() {
         '<span class="monitor-nome">' + escaparHtml(monitor.nome) + '</span>' +
         '<span class="selo ' + estadoAtual + '">' + escaparHtml(rotulo) + '</span>' +
       '</div>' +
-      '<p class="monitor-url">' + escaparHtml(monitor.url) + '</p>' +
+      '<p class="monitor-url">' + escaparHtml(monitor.categoria || 'Site') + ' · ' + escaparHtml(monitor.url) + '</p>' +
       '<div class="monitor-dados">' +
         '<span>Resposta <strong>' + (ultima ? formatarMs(ultima.ms) : '—') + '</strong></span>' +
         '<span>Disponibilidade <strong>' + (stats.disponibilidade === null ? '—' : String(stats.disponibilidade).replace('.', ',') + '%') + '</strong></span>' +
@@ -345,21 +433,45 @@ function renderizarMonitores() {
 }
 
 function renderizarResumo() {
-  var online = 0, problema = 0, medias = [];
+  var online = 0, problema = 0, todas = [];
   estado.monitores.forEach(function (monitor) {
     var ultima = ultimaVerificacao(monitor.id);
-    if (ultima) {
-      if (ultima.ok) online++; else problema++;
-    }
-    var stats = estatisticas(estado.historico[monitor.id] || []);
-    if (stats.mediaMs !== null) medias.push(stats.mediaMs);
+    if (ultima) { if (ultima.ok && ultima.estado !== 'lento') online++; else problema++; }
+    todas = todas.concat(estado.historico[monitor.id] || []);
   });
+  var stats = estatisticas(todas);
+  var incidentes = derivarIncidentes(estado.monitores, estado.historico);
+  var ativos = incidentes.filter(function(i){ return !i.recuperado; }).length;
   el('kpi-total').textContent = estado.monitores.length;
   el('kpi-online').textContent = online;
   el('kpi-problema').textContent = problema;
-  el('kpi-media').textContent = medias.length
-    ? formatarMs(medias.reduce(function (a, b) { return a + b; }, 0) / medias.length)
-    : '—';
+  el('kpi-media').textContent = formatarMs(stats.mediaMs);
+  el('kpi-uptime').textContent = stats.disponibilidade === null ? '—' : String(stats.disponibilidade).replace('.', ',') + '%';
+  el('kpi-verificacoes').textContent = stats.total;
+  el('kpi-incidentes').textContent = ativos + ' ativo(s) / ' + incidentes.length;
+  el('kpi-pico').textContent = formatarMs(stats.maxMs);
+  renderizarStatus(); renderizarIncidentes(incidentes);
+}
+function renderizarStatus() {
+  var lista = el('lista-status'); lista.innerHTML = '';
+  var contagem = { online:0, degradado:0, fora:0, aguardando:0 };
+  estado.monitores.forEach(function(m){
+    var ultima = ultimaVerificacao(m.id), grupo = grupoStatus(ultima); contagem[grupo]++;
+    var item = document.createElement('div'); item.className='status-item '+grupo;
+    item.innerHTML='<span class="ponto '+(ultima?ultima.estado:'aguardando')+'"></span><strong>'+escaparHtml(m.nome)+'</strong><span>'+escaparHtml(m.categoria||'Site')+'</span><span>'+(ultima?escaparHtml(ultima.rotulo)+' · '+formatarMs(ultima.ms):'Aguardando')+'</span>';
+    lista.appendChild(item);
+  });
+  el('status-resumo').textContent = contagem.online+' operacional(is), '+contagem.degradado+' degradado(s), '+contagem.fora+' indisponível(is), '+contagem.aguardando+' aguardando.';
+}
+function renderizarIncidentes(incidentes) {
+  incidentes = incidentes || derivarIncidentes(estado.monitores, estado.historico);
+  var lista = el('lista-incidentes'); lista.innerHTML='';
+  el('sem-incidentes').hidden = incidentes.length > 0;
+  incidentes.slice(0,30).forEach(function(i){
+    var item=document.createElement('li');
+    item.innerHTML='<span class="gravidade '+i.gravidade+'">'+i.gravidade+'</span><span><strong>'+escaparHtml(i.monitor)+'</strong> — '+escaparHtml(i.rotulo)+'<br><small>Início '+horaLegivel(i.inicio)+' · duração '+formatarDuracao(i.duracaoMs)+' · '+(i.recuperado?'recuperado em '+horaLegivel(i.fim):'em andamento')+' · '+i.verificacoes+' verificação(ões)</small></span>';
+    lista.appendChild(item);
+  });
 }
 
 function desenharGrafico(monitor) {
@@ -418,6 +530,7 @@ function desenharGrafico(monitor) {
     ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill();
   });
 
+  var pico = Math.max.apply(null, tempos); var indicePico = tempos.indexOf(pico); var xPico = margem.esquerda + (indicePico/(verificacoes.length-1))*areaL; ctx.fillStyle='#d97706'; ctx.fillText('pico '+formatarMs(pico), Math.min(xPico, largura-110), margem.topo+10);
   ctx.fillStyle = corTexto;
   ctx.fillText(horaLegivel(verificacoes[0].quando), margem.esquerda, altura - 8);
   var ultimoTexto = horaLegivel(verificacoes[verificacoes.length - 1].quando);
@@ -430,7 +543,7 @@ function renderizarDetalhe() {
   lista.innerHTML = '';
   if (!monitor) {
     el('detalhe-nome').textContent = 'Selecione um monitor para ver o gráfico.';
-    el('detalhe-stats').innerHTML = '';
+    el('detalhe-stats').innerHTML = ''; el('comparacao-periodos').innerHTML=''; el('diagnostico').innerHTML='';
     var ctx = el('grafico').getContext('2d');
     ctx.clearRect(0, 0, el('grafico').width, el('grafico').height);
     return;
@@ -444,7 +557,12 @@ function renderizarDetalhe() {
     '<span>Disponibilidade <strong>' + (stats.disponibilidade === null ? '—' : String(stats.disponibilidade).replace('.', ',') + '%') + '</strong></span>' +
     '<span>Média <strong>' + formatarMs(stats.mediaMs) + '</strong></span>' +
     '<span>Mais rápida <strong>' + formatarMs(stats.minMs) + '</strong></span>' +
-    '<span>Mais lenta <strong>' + formatarMs(stats.maxMs) + '</strong></span>';
+    '<span>Pico de latência <strong>' + formatarMs(stats.maxMs) + '</strong></span>' +
+    '<span>Falhas consecutivas <strong>' + falhasConsecutivas(verificacoes) + '</strong></span>';
+  var comp = compararPeriodos(verificacoes, 10);
+  el('comparacao-periodos').innerHTML = '<strong>Comparação de períodos</strong> (últimas 10 x 10 anteriores): média ' + formatarMs(comp.atual.mediaMs) + ' x ' + formatarMs(comp.anterior.mediaMs) + (comp.variacaoMediaMs===null?'':' ('+(comp.variacaoMediaMs>0?'+':'')+formatarMs(Math.abs(comp.variacaoMediaMs))+(comp.variacaoMediaMs>0?' mais lento)':comp.variacaoMediaMs<0?' mais rápido)':')')) + ' · disponibilidade ' + (comp.atual.disponibilidade??'—') + '% x ' + (comp.anterior.disponibilidade??'—') + '%';
+  var diag = diagnosticoDisponibilidade(monitor, verificacoes);
+  el('diagnostico').innerHTML = '<h3>Diagnóstico de disponibilidade</h3><p><strong>'+escaparHtml(diag.titulo)+'</strong></p><ul>'+diag.analise.map(function(a){return '<li>'+escaparHtml(a)+'</li>';}).join('')+'</ul><p><strong>Próxima ação sugerida:</strong> '+escaparHtml(diag.proximaAcao)+'</p>';
 
   verificacoes.slice(-10).reverse().forEach(function (v) {
     var item = document.createElement('li');
@@ -464,7 +582,7 @@ function renderizarAlertas() {
   el('sem-alertas').hidden = estado.alertas.length > 0;
   estado.alertas.slice(0, 30).forEach(function (alerta) {
     var item = document.createElement('li');
-    item.innerHTML = '<span class="alerta-hora">' + horaLegivel(alerta.quando) + '</span>' +
+    item.innerHTML = '<span class="gravidade '+(alerta.gravidade||'info')+'">'+(alerta.gravidade||'info')+'</span><span class="alerta-hora">' + horaLegivel(alerta.quando) + '</span>' +
       '<span><strong>' + escaparHtml(alerta.monitor) + '</strong> — ' + escaparHtml(alerta.texto) + '</span>';
     lista.appendChild(item);
   });
@@ -507,7 +625,7 @@ function importarJson(arquivo) {
       return m && m.nome && validarUrl(m.url);
     }).map(function (m) {
       return {
-        id: m.id || novoId(), nome: String(m.nome).slice(0, 60), url: validarUrl(m.url),
+        id: m.id || novoId(), nome: String(m.nome).slice(0, 60), categoria: m.categoria || 'Site', url: validarUrl(m.url),
         intervaloSeg: Number(m.intervaloSeg) || 0, limiteMs: Number(m.limiteMs) || 2000,
         ativo: m.ativo !== false
       };
@@ -534,6 +652,7 @@ function iniciar() {
   // primeira rodada: verifica todos os ativos ao abrir
   estado.monitores.filter(function (m) { return m.ativo; }).forEach(verificarMonitor);
 
+  ['filtro-busca','filtro-status','filtro-categoria','filtro-ordem'].forEach(function(id){ el(id).addEventListener('input', renderizarMonitores); el(id).addEventListener('change', renderizarMonitores); });
   el('form-monitor').addEventListener('submit', function (evento) {
     evento.preventDefault();
     var nome = el('campo-nome').value.trim();
@@ -543,7 +662,7 @@ function iniciar() {
     if (!url) { erro.textContent = 'Endereço inválido. Use algo como https://exemplo.com.br'; erro.hidden = false; return; }
     erro.hidden = true;
     var monitor = {
-      id: novoId(), nome: nome, url: url,
+      id: novoId(), nome: nome, categoria: el('campo-categoria').value, url: url,
       intervaloSeg: Number(el('campo-intervalo').value),
       limiteMs: Number(el('campo-limite').value),
       ativo: true
@@ -611,6 +730,6 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     validarUrl: validarUrl, classificar: classificar, estatisticas: estatisticas,
     formatarMs: formatarMs, gerarCsv: gerarCsv, podarHistorico: podarHistorico,
-    escaparCsv: escaparCsv
+    escaparCsv: escaparCsv, derivarIncidentes: derivarIncidentes, falhasConsecutivas: falhasConsecutivas, compararPeriodos: compararPeriodos, diagnosticoDisponibilidade: diagnosticoDisponibilidade, formatarDuracao: formatarDuracao, gravidadeDe: gravidadeDe
   };
 }

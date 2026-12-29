@@ -32,6 +32,15 @@
     <div class="kpi"><span class="kpi-rotulo">Online</span><strong id="kpi-online" class="ok">0</strong></div>
     <div class="kpi"><span class="kpi-rotulo">Atenção / fora</span><strong id="kpi-problema" class="alerta">0</strong></div>
     <div class="kpi"><span class="kpi-rotulo">Resposta média</span><strong id="kpi-media">—</strong></div>
+    <div class="kpi"><span class="kpi-rotulo">Disponibilidade geral</span><strong id="kpi-uptime">—</strong></div>
+    <div class="kpi"><span class="kpi-rotulo">Verificações</span><strong id="kpi-verificacoes">0</strong></div>
+    <div class="kpi"><span class="kpi-rotulo">Incidentes</span><strong id="kpi-incidentes">0</strong></div>
+    <div class="kpi"><span class="kpi-rotulo">Pico de latência</span><strong id="kpi-pico">—</strong></div>
+  </section>
+
+  <section class="cartao status-geral" aria-labelledby="titulo-status">
+    <div class="cabecalho-secao"><h2 id="titulo-status">Status dos serviços</h2><span id="status-resumo" class="nota">Aguardando verificações.</span></div>
+    <div id="lista-status" class="lista-status"></div>
   </section>
 
   <div class="grade">
@@ -64,10 +73,15 @@
               </select>
             </label>
           </div>
+          <label>Categoria
+            <select id="campo-categoria">
+              <option>Site</option><option>API</option><option>Serviço</option><option>Infraestrutura</option><option>Outro</option>
+            </select>
+          </label>
           <p id="erro-form" class="erro" role="alert" hidden></p>
           <button class="btn btn-primario btn-largo" type="submit">Adicionar e verificar</button>
         </form>
-        <p class="nota">A verificação é feita pelo seu navegador. Alguns sites não permitem a leitura do status (CORS): nesses casos o Pulse Monitor confirma que o endereço respondeu, mas não mostra o código HTTP.</p>
+        <p class="nota">Sem backend: a verificação é feita pelo seu navegador, só com esta página aberta, e enxerga a rede de quem está usando. Alguns sites não permitem a leitura do status (CORS): nesses casos o Pulse Monitor confirma que o endereço respondeu, mas não mostra o código HTTP.</p>
       </section>
 
       <section aria-labelledby="titulo-monitores">
@@ -81,6 +95,12 @@
             </label>
           </div>
         </div>
+        <div class="filtros" aria-label="Filtros dos monitores">
+          <label>Buscar<input id="filtro-busca" type="text" placeholder="Nome ou endereço"></label>
+          <label>Status<select id="filtro-status"><option value="">Todos</option><option value="online">Operacional</option><option value="degradado">Degradado</option><option value="fora">Indisponível</option><option value="aguardando">Aguardando</option></select></label>
+          <label>Categoria<select id="filtro-categoria"><option value="">Todas</option><option>Site</option><option>API</option><option>Serviço</option><option>Infraestrutura</option><option>Outro</option></select></label>
+          <label>Organizar<select id="filtro-ordem"><option value="nome">Nome</option><option value="status">Status</option><option value="uptime">Menor disponibilidade</option><option value="latencia">Maior latência</option></select></label>
+        </div>
         <div id="lista-monitores" class="lista-monitores"></div>
         <p id="sem-monitores" class="vazio" hidden>Nenhum monitor ainda. Adicione um site acima para começar.</p>
       </section>
@@ -92,8 +112,16 @@
         <p id="detalhe-nome" class="detalhe-nome">Selecione um monitor para ver o gráfico.</p>
         <canvas id="grafico" width="640" height="220" aria-label="Gráfico de tempo de resposta do monitor selecionado" role="img"></canvas>
         <div id="detalhe-stats" class="detalhe-stats"></div>
+        <div id="comparacao-periodos" class="comparacao"></div>
+        <div id="diagnostico" class="diagnostico" aria-live="polite"></div>
         <h3>Últimas verificações</h3>
         <ul id="lista-verificacoes" class="lista-verificacoes"></ul>
+      </section>
+
+      <section class="cartao" aria-labelledby="titulo-incidentes">
+        <h2 id="titulo-incidentes">Central de incidentes</h2>
+        <ul id="lista-incidentes" class="lista-incidentes"></ul>
+        <p id="sem-incidentes" class="vazio">Nenhum incidente registrado no histórico local.</p>
       </section>
 
       <section class="cartao" aria-labelledby="titulo-alertas">

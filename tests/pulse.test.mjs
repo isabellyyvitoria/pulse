@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert';
 
 const require = createRequire(import.meta.url);
-const { validarUrl, classificar, estatisticas, formatarMs, gerarCsv, podarHistorico } =
+const { validarUrl, classificar, estatisticas, formatarMs, gerarCsv, podarHistorico, derivarIncidentes, falhasConsecutivas, compararPeriodos, diagnosticoDisponibilidade, formatarDuracao, gravidadeDe } =
   require('../script.js');
 
 let total = 0;
@@ -89,5 +89,31 @@ verifica('histórico é podado no limite', () => {
   assert.deepEqual(podarHistorico(lista, 4), [6, 7, 8, 9]);
   assert.deepEqual(podarHistorico([1, 2], 4), [1, 2]);
 });
+
+verifica('incidente registra início, duração e recuperação', () => {
+  const inc = derivarIncidentes([{id:'a',nome:'API'}], {a:[
+    {quando:0,estado:'online',ok:true,ms:100,rotulo:'Online'},
+    {quando:60000,estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'},
+    {quando:120000,estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'},
+    {quando:180000,estado:'online',ok:true,ms:120,rotulo:'Online'}]}, 180000);
+  assert.equal(inc.length,1); assert.equal(inc[0].duracaoMs,120000); assert.equal(inc[0].recuperado,true); assert.equal(inc[0].gravidade,'critica');
+});
+verifica('incidente em andamento e lentidão', () => {
+  const inc = derivarIncidentes([{id:'a',nome:'Site'}], {a:[{quando:0,estado:'lento',ok:true,ms:3000,rotulo:'Lento'}]}, 90000);
+  assert.equal(inc[0].recuperado,false); assert.equal(inc[0].duracaoMs,90000); assert.equal(inc[0].gravidade,'media');
+});
+verifica('falhas consecutivas e gravidade', () => {
+  assert.equal(falhasConsecutivas([{ok:true},{ok:false},{ok:false},{ok:false}]),3);
+  assert.equal(gravidadeDe({estado:'atencao',ok:false}),'alta');
+});
+verifica('comparação de períodos', () => {
+  const lista=[...Array(10)].map(()=>({ok:true,ms:1000})).concat([...Array(10)].map(()=>({ok:true,ms:500})));
+  const c=compararPeriodos(lista,10); assert.equal(c.variacaoMediaMs,-500); assert.equal(c.variacaoDisponibilidade,0);
+});
+verifica('diagnóstico sugere próxima ação sem inventar causa', () => {
+  const d=diagnosticoDisponibilidade({limiteMs:2000},[{estado:'fora',ok:false,ms:null,rotulo:'Sem resposta'}]);
+  assert.match(d.proximaAcao,/Verificar conectividade/); assert.match(d.analise.join(' '),/não confirma a causa/);
+});
+verifica('duração legível', () => { assert.equal(formatarDuracao(90000),'2 min'); });
 
 console.log(`\n${total} verificações aprovadas.`);
